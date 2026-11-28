@@ -145,7 +145,14 @@ jobs:
       # job deliberately restores no release signing material.
       - name: Build and package Android debug app
         shell: pwsh
-        run: python tools/build_scripts/build_flutter_android.py --debug --enforce-lockfile
+        run: |
+          $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
+          if ($version.Count -ne 1) {
+            throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
+          }
+          # The debug APK must carry the same versionCode as the release build,
+          # otherwise installing it over a release build is rejected by Android.
+          python tools/build_scripts/build_flutter_android.py --debug --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile
 
       - name: Upload Android debug artifacts
         uses: actions/upload-artifact@v4
