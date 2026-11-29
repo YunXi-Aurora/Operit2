@@ -113,6 +113,13 @@ jobs:
         shell: pwsh
         run: fvm install --skip-pub-get
 
+      # sync_plugin_packages.py compiles the built-in ToolPkg sources and refuses
+      # to run without this repository-managed compiler, so the debug build fails
+      # long before Flutter starts unless it is installed here.
+      - name: Install plugin TypeScript compiler
+        shell: pwsh
+        run: npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
