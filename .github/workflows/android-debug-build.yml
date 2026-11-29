@@ -145,29 +145,45 @@ jobs:
         shell: pwsh
         run: |
           # The packer refuses to continue without the module, and the USearch
-          # compile fails on this runner, so seed a minimal valid module and the
-          # cache state build.py compares against. The signature has to be
-          # computed here: checkout rewrites line endings, so a value baked into
-          # this workflow would no longer match the files on disk.
+          # compile fails on this runner, so seed a minimal valid module plus the
+          # cache state build.py compares against. Its signature is a SHA-256 over
+          # the revision, build.py and index.cpp as they exist on disk, so stream
+          # those bytes directly: checkout rewrites line endings and a value baked
+          # into this workflow would no longer match.
           $pluginRoot = "plugins/packages/buildin/character_cards"
+          $vendor = "$pluginRoot/vendor/usearch"
+          $revision = "a985f77553d2d58d5ef1516eafaae81480bb3c30"
+
           $wasm = [Convert]::FromBase64String("AGFzbQEAAAABBAFgAAADAgEABw0BCV9pbml0aWFsaXplAAAKBAECAAs=")
           foreach ($dir in @("$pluginRoot/resources", "$pluginRoot/vendor/resources")) {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             [IO.File]::WriteAllBytes("$dir/usearch.wasm", $wasm)
           }
+
+          $sha = [Security.Cryptography.SHA256]::Create()
+          $buffer = New-Object IO.MemoryStream
+          $revisionBytes = [Text.Encoding]::UTF8.GetBytes($revision)
+          $buffer.Write($revisionBytes, 0, $revisionBytes.Length)
+          foreach ($file in @("$vendor/build.py", "$vendor/index.cpp")) {
+            $bytes = [IO.File]::ReadAllBytes($file)
+            $buffer.Write($bytes, 0, $bytes.Length)
+          }
+          $signature = [BitConverter]::ToString(
+            $sha.ComputeHash($buffer.ToArray())
+          ).Replace("-", "").ToLowerInvariant()
+          $buffer.Dispose()
+
+          $outputHash = [BitConverter]::ToString(
+            $sha.ComputeHash($wasm)
+          ).Replace("-", "").ToLowerInvariant()
+
           New-Item -ItemType Directory -Force -Path "$pluginRoot/vendor/.cache" | Out-Null
-          python -c @"
-import hashlib, json, pathlib
-vendor = pathlib.Path(r'$pluginRoot/vendor/usearch')
-revision = 'a985f77553d2d58d5ef1516eafaae81480bb3c30'
-signature = hashlib.sha256(
-    revision.encode() + (vendor / 'build.py').read_bytes() + (vendor / 'index.cpp').read_bytes()
-).hexdigest()
-wasm = pathlib.Path(r'$pluginRoot/vendor/resources/usearch.wasm').read_bytes()
-state = {'inputs': signature, 'output': hashlib.sha256(wasm).hexdigest()}
-pathlib.Path(r'$pluginRoot/vendor/.cache/usearch-build.json').write_text(json.dumps(state))
-print('seeded signature', signature)
-"@
+          $json = '{"inputs":"' + $signature + '","output":"' + $outputHash + '"}'
+          [IO.File]::WriteAllText(
+            "$pluginRoot/vendor/.cache/usearch-build.json",
+            $json,
+            (New-Object Text.UTF8Encoding($false))
+          )
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
