@@ -155,21 +155,20 @@ jobs:
       - name: Seed placeholder USearch module
         shell: pwsh
         run: |
-          # The packer refuses to continue without the module, and the USearch
-          # compile fails on this runner, so seed a minimal valid module plus the
-          # cache state build.py compares against. Its signature is a SHA-256 over
-          # the revision, build.py and index.cpp as they exist on disk, so stream
-          # those bytes directly: checkout rewrites line endings and a value baked
-          # into this workflow would no longer match.
+          # The packer refuses to continue without the module, and the USearch compile
+          # fails on this runner, so seed a minimal valid module plus the cache
+          # state build.py compares against. build.py derives that state from
+          # HERE.parent.parent, where HERE is vendor/usearch, so both paths are
+          # the plugin root. The signature is a SHA-256 over the revision,
+          # build.py and index.cpp as they exist on disk, which matters because
+          # checkout rewrites line endings.
           $pluginRoot = "plugins/packages/buildin/character_cards"
           $vendor = "$pluginRoot/vendor/usearch"
           $revision = "a985f77553d2d58d5ef1516eafaae81480bb3c30"
 
           $wasm = [Convert]::FromBase64String("AGFzbQEAAAABBAFgAAADAgEABw0BCV9pbml0aWFsaXplAAAKBAECAAs=")
-          foreach ($dir in @("$pluginRoot/resources", "$pluginRoot/vendor/resources")) {
-            New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            [IO.File]::WriteAllBytes("$dir/usearch.wasm", $wasm)
-          }
+          New-Item -ItemType Directory -Force -Path "$pluginRoot/resources" | Out-Null
+          [IO.File]::WriteAllBytes("$pluginRoot/resources/usearch.wasm", $wasm)
 
           $sha = [Security.Cryptography.SHA256]::Create()
           $buffer = New-Object IO.MemoryStream
@@ -188,13 +187,19 @@ jobs:
             $sha.ComputeHash($wasm)
           ).Replace("-", "").ToLowerInvariant()
 
-          New-Item -ItemType Directory -Force -Path "$pluginRoot/vendor/.cache" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$pluginRoot/.cache" | Out-Null
           $json = '{"inputs":"' + $signature + '","output":"' + $outputHash + '"}'
           [IO.File]::WriteAllText(
-            "$pluginRoot/vendor/.cache/usearch-build.json",
+            "$pluginRoot/.cache/usearch-build.json",
             $json,
             (New-Object Text.UTF8Encoding($false))
           )
+
+          # Fail loudly here instead of inside the packer if the layout drifts.
+          foreach ($file in @("$pluginRoot/resources/usearch.wasm", "$pluginRoot/.cache/usearch-build.json")) {
+            if (-not (Test-Path $file)) { throw "USearch seed missing: $file" }
+            Write-Host "seeded $file ($((Get-Item $file).Length) bytes)"
+          }
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
