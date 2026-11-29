@@ -38,6 +38,17 @@ jobs:
             unzip \
             xz-utils
 
+      # These archives come from busybox.net and gnu.org, which time out for some
+# runner egress paths, so keep the verified downloads between runs. A cached
+# archive skips the network entirely on later builds.
+      - name: Cache Android runtime source archives
+        uses: actions/cache@v4
+        with:
+          path: tools/android-runtime/downloads
+          key: android-runtime-sources-${{ hashFiles('tools/android-runtime/fetch_sources.ps1') }}
+          restore-keys: |
+            android-runtime-sources-
+
       - name: Fetch Android runtime sources
         shell: pwsh
         run: pwsh -NoProfile -File tools/android-runtime/fetch_sources.ps1
