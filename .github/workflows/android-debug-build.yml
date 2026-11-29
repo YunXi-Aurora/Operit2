@@ -144,22 +144,30 @@ jobs:
       - name: Seed placeholder USearch module
         shell: pwsh
         run: |
-          # build.py resolves its output as HERE.parent.parent with HERE =
-          # vendor/usearch, so its cache check looks under vendor/. The packer
-          # reads the manifest path instead, which is the plugin root, so both
-          # locations need the same bytes for the compile to be skipped.
+          # The packer refuses to continue without the module, and the USearch
+          # compile fails on this runner, so seed a minimal valid module and the
+          # cache state build.py compares against. The signature has to be
+          # computed here: checkout rewrites line endings, so a value baked into
+          # this workflow would no longer match the files on disk.
           $pluginRoot = "plugins/packages/buildin/character_cards"
           $wasm = [Convert]::FromBase64String("AGFzbQEAAAABBAFgAAADAgEABw0BCV9pbml0aWFsaXplAAAKBAECAAs=")
           foreach ($dir in @("$pluginRoot/resources", "$pluginRoot/vendor/resources")) {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
             [IO.File]::WriteAllBytes("$dir/usearch.wasm", $wasm)
           }
-          $hash = [BitConverter]::ToString(
-            [Security.Cryptography.SHA256]::Create().ComputeHash($wasm)
-          ).Replace("-", "").ToLowerInvariant()
-          $state = @{ inputs = "84e340b64dfd9ddaf3f2deb7bf95e6ae5d3a880ca0432a2ac322427e9371eef7"; output = $hash }
           New-Item -ItemType Directory -Force -Path "$pluginRoot/vendor/.cache" | Out-Null
-          $state | ConvertTo-Json -Compress | Set-Content "$pluginRoot/vendor/.cache/usearch-build.json" -NoNewline
+          python -c @"
+import hashlib, json, pathlib
+vendor = pathlib.Path(r'$pluginRoot/vendor/usearch')
+revision = 'a985f77553d2d58d5ef1516eafaae81480bb3c30'
+signature = hashlib.sha256(
+    revision.encode() + (vendor / 'build.py').read_bytes() + (vendor / 'index.cpp').read_bytes()
+).hexdigest()
+wasm = pathlib.Path(r'$pluginRoot/vendor/resources/usearch.wasm').read_bytes()
+state = {'inputs': signature, 'output': hashlib.sha256(wasm).hexdigest()}
+pathlib.Path(r'$pluginRoot/vendor/.cache/usearch-build.json').write_text(json.dumps(state))
+print('seeded signature', signature)
+"@
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
