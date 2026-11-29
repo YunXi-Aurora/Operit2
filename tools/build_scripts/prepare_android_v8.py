@@ -85,7 +85,11 @@ def run(command, **kwargs):
 
 
 def output(command):
-    return run(command, capture_output=True, text=True).stdout.strip()
+    # Windows decodes subprocess text with the ANSI code page (cp1252), and cargo
+    # emits UTF-8, so decoding fails on bytes outside that table. Ask for UTF-8
+    # explicitly and keep undecodable bytes instead of raising.
+    return run(command, capture_output=True, text=True,
+               encoding="utf-8", errors="replace").stdout.strip()
 
 
 def api_level():
@@ -96,7 +100,7 @@ def api_level():
 
 
 def version_from_lock(lock=BRIDGE_LOCK):
-    packages = tomllib.loads(lock.read_text())["package"]
+    packages = tomllib.loads(lock.read_text(encoding="utf-8", errors="replace"))["package"]
     versions = {p["version"] for p in packages if p["name"] == "v8"}
     if len(versions) != 1:
         raise RuntimeError(f"Expected exactly one V8 version in {lock}: {versions}")
@@ -136,7 +140,7 @@ def digest(path):
 
 def check_gn(path, config):
     args = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         match = re.fullmatch(r"\s*(\w+)\s*=\s*(.*?)\s*", line)
         if match:
             args[match[1]] = match[2]
@@ -147,7 +151,7 @@ def check_gn(path, config):
 
 def cache_valid(directory, config):
     try:
-        manifest = json.loads((directory / "manifest.json").read_text())
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8", errors="replace"))
         if manifest["configuration"] != config:
             return False
         if any(manifest["sha256"][name] != digest(directory / name) for name in ARTIFACTS):
@@ -272,9 +276,9 @@ def patch_android_config(source):
     block, so GN fails with "Undefined identifier" no matter what args.gn sets.
     """
     config = source / "build/config/android/config.gni"
-    if "android_ndk_version" in config.read_text():
+    if "android_ndk_version" in config.read_text(encoding="utf-8", errors="replace"):
         return
-    with config.open("a") as file:
+    with config.open("a", encoding="utf-8") as file:
         file.write(
             "\n# Added by Operit2's prepare_android_v8.py: the vendored config\n"
             "# references android_ndk_version without declaring it upstream.\n"
@@ -292,7 +296,7 @@ def stub_missing_pydeps(source):
     compiles, so empty manifests let GN evaluate the build files.
     """
     build_android = source / "build/android"
-    for match in re.finditer(r'pydeps_file = "([^"]+)"', (build_android / "BUILD.gn").read_text()):
+    for match in re.finditer(r'pydeps_file = "([^"]+)"', (build_android / "BUILD.gn").read_text(encoding="utf-8", errors="replace")):
         manifest = build_android / match.group(1)
         if manifest.is_file():
             continue
@@ -317,7 +321,7 @@ def install_linux_sysroot(source):
 
 
 def prepare_icu(source):
-    deps = (source / "v8/DEPS").read_text()
+    deps = (source / "v8/DEPS").read_text(encoding="utf-8", errors="replace")
     revision = re.search(r"/chromium/deps/icu\.git'\s*\+\s*'@'\s*\+\s*'([a-f0-9]{40})'", deps)
     if not revision:
         raise RuntimeError("Cannot find V8's pinned ICU revision")
@@ -421,7 +425,7 @@ def find_lld(clang_base):
 
 def deps_version(source, name):
     """Read a pinned tool version from V8's DEPS (as the crate's v8_deps.py does)."""
-    deps = (source / "v8/DEPS").read_text()
+    deps = (source / "v8/DEPS").read_text(encoding="utf-8", errors="replace")
     match = re.search(rf"'{name}':\s*'([^']+)'", deps)
     if not match:
         raise RuntimeError(f"Cannot find V8's pinned {name}")
