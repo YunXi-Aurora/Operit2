@@ -73,6 +73,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--enforce-lockfile", action="store_true")
     parser.add_argument("--skip-proxy-generation", action="store_true")
     parser.add_argument("--skip-signing", action="store_true")
+    # Debug APKs are signed by the default Android debug keystore, so no release
+    # signing material is consumed and the artifact must not be published under
+    # the release asset name.
+    parser.add_argument("--debug", action="store_true")
     parser.add_argument(
         "--impeller-backend",
         choices=["vulkan", "opengles"],
@@ -111,8 +115,14 @@ def verify_android_runtime_assets(apk_path: Path, abi: str) -> None:
 
 
 # Publishes the APK with the shared full release version in its filename.
-def publish_android_apk(apk_path: Path, dist_dir: Path) -> Path:
-    destination = dist_dir / release_asset_name("app", "android", "arm64-v8a", "apk")
+def publish_android_apk(apk_path: Path, dist_dir: Path, build_type: str) -> Path:
+    # release_asset_name() only accepts a build type for macOS, so the debug APK
+    # gets its own name instead. Keeping the release branch untouched guarantees
+    # release publishing stays byte-identical to the previous behaviour.
+    if build_type == "release":
+        destination = dist_dir / release_asset_name("app", "android", "arm64-v8a", "apk")
+    else:
+        destination = dist_dir / f"operit2-app-android-arm64-v8a-{build_type}.apk"
     copy_required_file(apk_path, destination)
     print(f"Android APK: {destination}", flush=True)
     return destination
@@ -123,7 +133,7 @@ def main() -> int:
     args = parse_args()
     apply_app_build_options(args)
     prepare_plugin_assets(flutter_assets=True)
-    if not args.skip_signing:
+    if not args.skip_signing and not args.debug:
         ensure_android_signing()
     flutter = flutter_command()
     configure_android_flutter_sdk(flutter)
@@ -139,7 +149,7 @@ def main() -> int:
         flutter,
         "build",
         "apk",
-        "--release",
+        "--debug" if args.debug else "--release",
         "--split-per-abi",
         "--target-platform",
         "android-arm64",
@@ -158,9 +168,10 @@ def main() -> int:
     run(command, cwd=FLUTTER_APP_DIR, env=build_env)
 
     apk_dir = FLUTTER_APP_DIR / "build" / "app" / "outputs" / "flutter-apk"
-    apk_path = apk_dir / "app-arm64-v8a-release.apk"
+    build_type = "debug" if args.debug else "release"
+    apk_path = apk_dir / f"app-arm64-v8a-{build_type}.apk"
     verify_android_runtime_assets(apk_path, "arm64-v8a")
-    publish_android_apk(apk_path, args.dist_dir)
+    publish_android_apk(apk_path, args.dist_dir, build_type)
     return 0
 
 
