@@ -167,6 +167,10 @@ jobs:
       # job deliberately restores no release signing material.
       - name: Build and package Android debug app
         shell: pwsh
+        env:
+          # Emscripten swallows the clang stderr that explains a failed wasm build,
+          # so keep the verbose compiler output until the packaging step is green.
+          EMCC_DEBUG: "1"
         run: |
           $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
           if ($version.Count -ne 1) {
