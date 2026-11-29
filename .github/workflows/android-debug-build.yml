@@ -111,7 +111,9 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          # tools/android-shizuku compiles with sourceCompatibility 21 and
+          # jvmTarget 21, so a 17 JDK fails its Java compilation outright.
+          java-version: "21"
 
       - name: Install FVM
         shell: pwsh
