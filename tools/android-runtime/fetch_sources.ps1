@@ -42,6 +42,23 @@ foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
     Write-Host "Downloading $($item.Name)"
 
+    # A restored cache may already hold a verified archive; reuse it instead of
+    # hitting the network again.
+    if (Test-Path $archivePath) {
+        $cachedSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+        if ($cachedSha256 -eq $item.Sha256) {
+            Write-Host "  using cached archive"
+            $extractPath = Join-Path $sourcesDir $item.Extracted
+            if (Test-Path $extractPath) {
+                Remove-Item -LiteralPath $extractPath -Recurse -Force
+            }
+            tar -xf $archivePath -C $sourcesDir
+            continue
+        }
+        Write-Host "  cached archive has the wrong hash; downloading again"
+        Remove-Item -LiteralPath $archivePath -Force
+    }
+
     # These archives come from public mirrors that intermittently time out, and a
     # single dropped connection used to abort the whole Android build. Retry a few
     # times before giving up, and cap each attempt so a stalled socket cannot hang
