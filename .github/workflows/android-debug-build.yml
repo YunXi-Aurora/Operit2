@@ -122,6 +122,19 @@ jobs:
           npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
           corepack enable pnpm
 
+      # character_cards compiles its USearch C API to WebAssembly, and
+      # vendor/usearch/build.py only accepts an em++ from EMXX, PATH or
+      # .ci-tools/emsdk/upstream/emscripten/em++.py. The generated wasm is not
+      # committed, so the toolchain has to be present on the runner.
+      - name: Install Emscripten
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git .ci-tools/emsdk
+          Push-Location .ci-tools/emsdk
+          python emsdk.py install latest
+          python emsdk.py activate latest
+          Pop-Location
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
