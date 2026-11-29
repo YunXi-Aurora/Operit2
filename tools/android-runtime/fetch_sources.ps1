@@ -41,7 +41,23 @@ $items = @(
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
     Write-Host "Downloading $($item.Name)"
-    Invoke-WebRequest -Uri $item.Url -OutFile $archivePath
+
+    # These archives come from public mirrors that intermittently time out, and a
+    # single dropped connection used to abort the whole Android build. Retry a few
+    # times before giving up, and cap each attempt so a stalled socket cannot hang
+    # the job until the workflow timeout.
+    $attempt = 0
+    while ($true) {
+        $attempt += 1
+        try {
+            Invoke-WebRequest -Uri $item.Url -OutFile $archivePath -TimeoutSec 300
+            break
+        } catch {
+            if ($attempt -ge 4) { throw }
+            Write-Host "  attempt $attempt failed: $($_.Exception.Message); retrying"
+            Start-Sleep -Seconds (10 * $attempt)
+        }
+    }
 
     $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
     if ($actualSha256 -ne $item.Sha256) {
