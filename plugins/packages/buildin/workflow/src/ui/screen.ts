@@ -556,10 +556,10 @@ export default function screen(ctx: ComposeDslContext): ComposeNode {
         UI.Text({ text: state.latest === null ? en("Run finished", "执行已结束") : status(state.latest.status).text }),
       ], [button(en("View logs", "查看日志"), () => update({ modal: "logs", logNode: null, logId: null })), button(en("OK", "确定"), dismiss)], 64)];
       case "deleteNode": return [dialog("delete-node", en("Confirm deletion", "确认删除"), [
-        UI.Text({ text: en("Delete node "", "确定删除节点「") + (node === undefined ? "" : node.name) + en("" and its connections?", "」及相关连接？") }),
+UI.Text({ text: en("Delete node ", "确定删除节点「") + (node === undefined ? "" : node.name) + en(" and its connections?", "」及相关连接？") }),
       ], [cancel, button(en("Delete", "删除"), removeNode, !state.busy, true)], 72)];
       case "delete": return [dialog("delete-workflow", en("Confirm deletion", "确认删除"), [
-        UI.Text({ text: workflow === null ? en("Delete the ", "确定删除所选的 ") + state.marked.length + en(" selected workflows?", " 个工作流？") : en("Delete workflow "", "确定删除工作流「") + workflow.name + en(""?", "」？") }),
+UI.Text({ text: workflow === null ? en("Delete the ", "确定删除所选的 ") + state.marked.length + en(" selected workflows?", " 个工作流？") : en("Delete workflow ", "确定删除工作流「") + workflow.name + en("?", "」？") }),
       ], [cancel, button(en("Delete", "删除"), async () => {
         await request({ action: "delete", ids: workflow === null ? live.current.marked : [workflow.id] });
         update({ workflow: null, marked: [], selectionMode: false }); dismiss();
