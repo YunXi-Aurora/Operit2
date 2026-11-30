@@ -182,9 +182,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           targets: aarch64-linux-android
 
-      # prepare_android_v8.py looks for libclang >= 21 under /usr/lib/llvm21/lib and
-# needs the host ld.lld from Chromium's toolchain. Ubuntu 24.04 does not ship
-# LLVM 21, so pull it from the upstream LLVM repository.
+      # prepare_android_v8.py needs libclang >= 21 and a host ld.lld from
+      # Chromium's toolchain. Ubuntu 24.04 does not ship LLVM 21, so pull it
+      # from the upstream LLVM repository.
       - name: Install LLVM 21 and lld
         run: |
           set -euo pipefail
@@ -194,8 +194,13 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-21-dev llvm-21-dev lld-21
-          ls /usr/lib/llvm21/lib/libclang.so* > /dev/null
-          sudo ln -sf /usr/bin/ld.lld-21 /usr/bin/ld.lld
+          # prepare_android_v8.py locates libclang via /usr/lib/llvm*/lib and the
+          # host ld.lld via /usr/lib/llvm*/bin, so this probe mirrors exactly what
+          # the script will scan on Ubuntu's hyphenated /usr/lib/llvm-21 layout.
+          ls -l /usr/lib/llvm-21/lib/libclang.so* /usr/lib/llvm-21/bin/ld.lld
+          # Chromium's toolchains also look up a bare ld.lld on PATH; point it at
+          # the LLVM 21 linker the script resolves through lld_path.
+          sudo ln -sf /usr/lib/llvm-21/bin/ld.lld /usr/bin/ld.lld
 
       - name: Cache source-built Android V8
         uses: actions/cache@v4
