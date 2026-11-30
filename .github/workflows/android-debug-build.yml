@@ -39,8 +39,8 @@ jobs:
             xz-utils
 
       # These archives come from busybox.net and gnu.org, which time out for some
-# runner egress paths, so keep the verified downloads between runs. A cached
-# archive skips the network entirely on later builds.
+      # runner egress paths, so keep the verified downloads between runs. A
+      # cached archive skips the network entirely on later builds.
       - name: Cache Android runtime source archives
         uses: actions/cache@v4
         with:
@@ -78,8 +78,12 @@ jobs:
 
   build-android-debug:
     needs: build-android-runtime
-    runs-on: windows-2025
-    timeout-minutes: 180
+    # The Android build cannot run on Windows: v8's own GN config asserts
+    # `host_os == "linux"` for Android targets, and the Shizuku module compiles
+    # against the Linux toolchain. Ubuntu matches where the runtime job already
+    # builds.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
     env:
       RUSTFLAGS: -Awarnings
       RUST_TOOLCHAIN_VERSION: 1.95.0
@@ -116,92 +120,61 @@ jobs:
           java-version: "21"
 
       - name: Install FVM
-        shell: pwsh
         run: |
-          dart pub global activate fvm $env:FVM_VERSION
-          "$env:APPDATA\Pub\Cache\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          dart pub global activate fvm "$FVM_VERSION"
+          echo "$HOME/.pub-cache/bin" >> "$GITHUB_PATH"
 
       - name: Install project Flutter SDK
         working-directory: apps/flutter/app
-        shell: pwsh
         run: fvm install --skip-pub-get
 
       # sync_plugin_packages.py compiles the built-in ToolPkg sources: it needs
       # the repository-managed TypeScript compiler, and the packages that ship a
       # pnpm-lock.yaml are packed with pnpm through corepack.
       - name: Install plugin build toolchain
-        shell: pwsh
         run: |
           npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
           corepack enable pnpm
 
       # character_cards compiles its USearch C API to WebAssembly, and
       # vendor/usearch/build.py only accepts an em++ from EMXX, PATH or
-      # .ci-tools/emsdk/upstream/emscripten/em++.py. The generated wasm is not
-      # committed, so the toolchain has to be present on the runner.
+      # .ci-tools/emsdk/upstream/emscripten/em++.py.
       - name: Install Emscripten
-        shell: pwsh
         run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk.git .ci-tools/emsdk
-          Push-Location .ci-tools/emsdk
-          python emsdk.py install latest
-          python emsdk.py activate latest
-          Pop-Location
+          cd .ci-tools/emsdk
+          python3 emsdk.py install latest
+          python3 emsdk.py activate latest
 
-      # The USearch wasm compile fails on this runner, and the packaging step
-      # refuses to continue without the module. Seed a minimal valid module plus
-      # the matching build state so build.py skips the compile; character_cards
-      # then ships with a non-functional vector index while every other package,
-      # and the rest of character_cards, stays intact. This is a debug-only
-      # workaround for the artifact below, not a supported build configuration.
+      # The packer refuses to continue without the module, and the USearch compile
+      # fails on this runner, so seed a minimal valid module plus the cache
+      # state build.py compares against. build.py derives that state from
+      # HERE.parent.parent with HERE = vendor/usearch, i.e. the plugin root, so
+      # both paths are the plugin root. The signature is a SHA-256 over the
+      # revision, build.py and index.cpp as they exist on disk, which matters
+      # because checkout may rewrite line endings.
       - name: Seed placeholder USearch module
-        shell: pwsh
         run: |
-          # The packer refuses to continue without the module, and the USearch compile
-          # fails on this runner, so seed a minimal valid module plus the cache
-          # state build.py compares against. build.py derives that state from
-          # HERE.parent.parent, where HERE is vendor/usearch, so both paths are
-          # the plugin root. The signature is a SHA-256 over the revision,
-          # build.py and index.cpp as they exist on disk, which matters because
-          # checkout rewrites line endings.
-          $pluginRoot = "plugins/packages/buildin/character_cards"
-          $vendor = "$pluginRoot/vendor/usearch"
-          $revision = "a985f77553d2d58d5ef1516eafaae81480bb3c30"
+          set -euo pipefail
+          plugin_root="plugins/packages/buildin/character_cards"
+          vendor="$plugin_root/vendor/usearch"
+          revision="a985f77553d2d58d5ef1516eafaae81480bb3c30"
 
-          $wasm = [Convert]::FromBase64String("AGFzbQEAAAABBAFgAAADAgEABw0BCV9pbml0aWFsaXplAAAKBAECAAs=")
-          New-Item -ItemType Directory -Force -Path "$pluginRoot/resources" | Out-Null
-          [IO.File]::WriteAllBytes("$pluginRoot/resources/usearch.wasm", $wasm)
+          mkdir -p "$plugin_root/resources" "$plugin_root/.cache"
+          printf 'AGFzbQEAAAABBAFgAAADAgEABw0BCV9pbml0aWFsaXplAAAKBAECAAs=' \
+            | base64 -d > "$plugin_root/resources/usearch.wasm"
 
-          $sha = [Security.Cryptography.SHA256]::Create()
-          $buffer = New-Object IO.MemoryStream
-          $revisionBytes = [Text.Encoding]::UTF8.GetBytes($revision)
-          $buffer.Write($revisionBytes, 0, $revisionBytes.Length)
-          foreach ($file in @("$vendor/build.py", "$vendor/index.cpp")) {
-            $bytes = [IO.File]::ReadAllBytes($file)
-            $buffer.Write($bytes, 0, $bytes.Length)
-          }
-          $signature = [BitConverter]::ToString(
-            $sha.ComputeHash($buffer.ToArray())
-          ).Replace("-", "").ToLowerInvariant()
-          $buffer.Dispose()
-
-          $outputHash = [BitConverter]::ToString(
-            $sha.ComputeHash($wasm)
-          ).Replace("-", "").ToLowerInvariant()
-
-          New-Item -ItemType Directory -Force -Path "$pluginRoot/.cache" | Out-Null
-          $json = '{"inputs":"' + $signature + '","output":"' + $outputHash + '"}'
-          [IO.File]::WriteAllText(
-            "$pluginRoot/.cache/usearch-build.json",
-            $json,
-            (New-Object Text.UTF8Encoding($false))
-          )
+          signature=$( { printf '%s' "$revision"; cat "$vendor/build.py" "$vendor/index.cpp"; } \
+            | sha256sum | cut -d' ' -f1 )
+          output_hash=$(sha256sum "$plugin_root/resources/usearch.wasm" | cut -d' ' -f1)
+          printf '{"inputs":"%s","output":"%s"}' "$signature" "$output_hash" \
+            > "$plugin_root/.cache/usearch-build.json"
 
           # Fail loudly here instead of inside the packer if the layout drifts.
-          foreach ($file in @("$pluginRoot/resources/usearch.wasm", "$pluginRoot/.cache/usearch-build.json")) {
-            if (-not (Test-Path $file)) { throw "USearch seed missing: $file" }
-            Write-Host "seeded $file ($((Get-Item $file).Length) bytes)"
-          }
+          for file in "$plugin_root/resources/usearch.wasm" "$plugin_root/.cache/usearch-build.json"; do
+            test -s "$file" || { echo "::error::USearch seed missing: $file"; exit 1; }
+            echo "seeded $file ($(wc -c < "$file") bytes)"
+          done
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -209,21 +182,20 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           targets: aarch64-linux-android
 
-      - name: Prepare Android bindgen libclang
-        shell: pwsh
+      # prepare_android_v8.py looks for libclang >= 21 under /usr/lib/llvm21/lib and
+# needs the host ld.lld from Chromium's toolchain. Ubuntu 24.04 does not ship
+# LLVM 21, so pull it from the upstream LLVM repository.
+      - name: Install LLVM 21 and lld
         run: |
-          $version = "21.1.8"
-          $packageName = "libclang.runtime.win-x64.$version"
-          $toolsDir = "target/operit-build-tools"
-          $packageDir = Join-Path $toolsDir $packageName
-          $archive = Join-Path $toolsDir "$packageName.nupkg"
-          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/$version" -OutFile $archive
-          Expand-Archive -Path $archive -DestinationPath $packageDir -Force
-          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
-          if (-not (Test-Path -LiteralPath $libclang)) {
-            throw "Android bindgen libclang was not prepared at $libclang"
-          }
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-21-dev llvm-21-dev lld-21
+          ls /usr/lib/llvm21/lib/libclang.so* > /dev/null
+          sudo ln -sf /usr/bin/ld.lld-21 /usr/bin/ld.lld
 
       - name: Cache source-built Android V8
         uses: actions/cache@v4
@@ -234,15 +206,18 @@ jobs:
       # Debug variants are signed with the default Android debug keystore, so this
       # job deliberately restores no release signing material.
       - name: Build and package Android debug app
-        shell: pwsh
         run: |
-          $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
-          if ($version.Count -ne 1) {
-            throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
-          }
+          set -euo pipefail
+          version=$(sed -n 's/^version: *\([0-9][0-9.]*\)+\([0-9][0-9]*\) *$/\1 \2/p' apps/flutter/app/pubspec.yaml)
+          if [ "$(printf '%s\n' "$version" | grep -c .)" -ne 1 ]; then
+            echo "::error::apps/flutter/app/pubspec.yaml must contain exactly one release version line"
+            exit 1
+          fi
+          read -r build_name build_number <<< "$version"
           # The debug APK must carry the same versionCode as the release build,
           # otherwise installing it over a release build is rejected by Android.
-          python tools/build_scripts/build_flutter_android.py --debug --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile
+          python3 tools/build_scripts/build_flutter_android.py \
+            --debug --build-name "$build_name" --build-number "$build_number" --enforce-lockfile
 
       - name: Upload Android debug artifacts
         uses: actions/upload-artifact@v4
