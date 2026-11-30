@@ -201,6 +201,12 @@ jobs:
           # Chromium's toolchains also look up a bare ld.lld on PATH; point it at
           # the LLVM 21 linker the script resolves through lld_path.
           sudo ln -sf /usr/lib/llvm-21/bin/ld.lld /usr/bin/ld.lld
+          # music_studio's dsp build shells out to a bare `wasm-ld`, and BUILDING.md
+          # lists the host C compiler and linker as prerequisites shared by every
+          # Android host. lld-21 ships wasm-ld only under llvm-21/bin, so expose
+          # it on PATH instead of patching the plugin's build script.
+          sudo ln -sf /usr/lib/llvm-21/bin/wasm-ld /usr/local/bin/wasm-ld
+          wasm-ld --version | head -1
 
       - name: Cache source-built Android V8
         uses: actions/cache@v4
