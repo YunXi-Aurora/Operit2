@@ -198,6 +198,14 @@ jobs:
           # host ld.lld via /usr/lib/llvm*/bin, so this probe mirrors exactly what
           # the script will scan on Ubuntu's hyphenated /usr/lib/llvm-21 layout.
           ls -l /usr/lib/llvm-21/lib/libclang.so* /usr/lib/llvm-21/bin/ld.lld
+          # It then keeps only names matching libclang\.so\.<major> >= 21. Debian
+          # names the real library libclang-21.so.21 and ships an unversioned
+          # libclang.so symlink, so neither matches and the V8 step aborted with
+          # "require LLVM/libclang 21.1 or newer" even though 21.1.8 was installed.
+          # Add the name the probe expects next to the symlink it already resolves.
+          clang_so=$(readlink -f /usr/lib/llvm-21/lib/libclang.so)
+          sudo ln -sf "$clang_so" /usr/lib/llvm-21/lib/libclang.so.21
+          ls -l /usr/lib/llvm-21/lib/libclang.so.21
           # Chromium's toolchains also look up a bare ld.lld on PATH; point it at
           # the LLVM 21 linker the script resolves through lld_path.
           sudo ln -sf /usr/lib/llvm-21/bin/ld.lld /usr/bin/ld.lld
